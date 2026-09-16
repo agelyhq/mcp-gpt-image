@@ -4,6 +4,53 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.4.0 - 2026-09-16
+
+The model changes generation. gpt-image-2.5 shipped on 2026-09-08 as two variants,
+`gpt-image-2.5-flare` and `gpt-image-2.5-sunburst`, and this release moves to them and nothing
+else. The tool surface grows rather than shifts: every existing call still works with its
+existing parameters, but the one environment variable that named a model is gone, so a client
+config that set it needs one line changed. Everything below was measured against the live API
+on 2026-09-16.
+
+### Added
+
+- **`model` on all three tools.** `gpt-image-2.5-flare` is the fastest variant and the default,
+  `gpt-image-2.5-sunburst` the most capable, built for edits that must respect their source and
+  for detail-dense scenes. They bill the same per token, so the default is flare because it is
+  quick and not because it is cheap, and the choice is made per call so a workflow can draft on
+  one and edit on the other. On `refine_image` the variant is handed to the `image_generation`
+  tool inside the Responses call and can change between turns; the response item carries no
+  model field, so which one drew cannot be read back.
+- **`GPT_IMAGE_SNAPSHOT`, a date that pins both variants.** Set to `2026-09-08`, it turns whichever
+  variant a call names into its dated id. One variable rather than two because both variants
+  were released the same day and a snapshot is a release date. A value that is not `YYYY-MM-DD`
+  refuses to start the server; a date OpenAI never published 404s upstream.
+- **`background="transparent"`, back.** It returns a real RGBA image, measured as a PNG with 72%
+  of its pixels fully clear. It needs `png` or `webp`, and the pair with `jpeg` is refused here
+  before the request leaves, with a message naming the two formats that work.
+- **`moderation` on `edit_image`.** The edits endpoint accepts it on gpt-image-2.5. The installed
+  SDK has no keyword for it yet, so it rides in `extra_body`, which the SDK merges into the form.
+- **`xhigh` and `max` quality tiers**, on all three tools. They are why the SDK floor moves to
+  `openai>=3.10`, the first release that types them.
+
+### Changed
+
+- **Free-form sizes follow the published rule: both edges multiples of 16, longest edge at most
+  3840, ratio between 1:3 and 3:1.** The old cap of 3840 wide by 2160 high was an orientation the
+  API never imposed. The first two rules were seen on the wire with the API's own wording, which
+  the local messages now mirror; the ratio bound is enforced on the documented value alone.
+- **Server instructions and tool descriptions describe the two variants and how to choose.**
+  The line telling the calling model that transparent backgrounds do not exist is gone.
+
+### Removed
+
+- **gpt-image-2, entirely.** No alias, no compatibility path. The previous generation is not
+  deprecated upstream, but two live variants and a retired default would have been a menu with a
+  trap in it, and the tools' `model` parameter now takes exactly the two ids that matter.
+- **`GPT_IMAGE_MODEL`.** The variant belongs to the call and the snapshot to `GPT_IMAGE_SNAPSHOT`,
+  so a variable holding a full model id had nothing left to hold. Setting it is ignored.
+
 ## 0.3.1 - 2026-08-14
 
 Documentation only, in the one place documentation is executable.
