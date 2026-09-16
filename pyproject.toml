@@ -1,7 +1,7 @@
 [project]
 name = "mcp-gpt-image"
-version = "0.3.1"
-description = "MCP server for image generation, editing and multi-turn refinement with OpenAI gpt-image-2"
+version = "0.4.0"
+description = "MCP server for image generation, editing and multi-turn refinement with OpenAI gpt-image-2.5"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "LicenseRef-FSL-1.1-MIT"
@@ -11,7 +11,7 @@ keywords = [
     "mcp",
     "model-context-protocol",
     "openai",
-    "gpt-image-2",
+    "gpt-image-2.5",
     "image-generation",
     "image-editing",
 ]

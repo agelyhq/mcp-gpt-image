@@ -12,7 +12,7 @@ def main() -> None:
     """Start the MCP server on stdio."""
     parser = argparse.ArgumentParser(
         prog="mcp-gpt-image",
-        description="MCP server for image generation and refinement with OpenAI gpt-image-2.",
+        description="MCP server for image generation and refinement with OpenAI gpt-image-2.5.",
     )
     parser.add_argument("--version", action="version", version=version("mcp-gpt-image"))
     parser.parse_args()
