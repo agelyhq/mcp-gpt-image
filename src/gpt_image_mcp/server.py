@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from gpt_image_mcp.config import Settings
 
 INSTRUCTIONS = """\
-Image generation and editing with OpenAI gpt-image-2.
+Image generation and editing with OpenAI gpt-image-2.5.
 
 Tools return file paths, never image bytes. A path returned by one tool is a valid
 input for another, which is how an image travels from one step to the next without
@@ -30,7 +30,14 @@ edit_image for a single change to local files, refine_image when the same image
 needs several rounds of correction. refine_image keeps the thread with the model,
 so later turns take an instruction alone, and it is the only tool with a memory.
 
-This model has no transparent background. Requests asking for one are refused.
+Every tool takes a model. gpt-image-2.5-flare is the fastest and the default for
+everyday work. gpt-image-2.5-sunburst is the most capable: choose it when an edit
+must respect its source closely, when a scene is dense with detail or small text,
+or when several subjects must stay consistent, and accept a longer wait. The two
+cost the same per image.
+
+Transparent backgrounds work: background=transparent yields a real alpha channel
+with png or webp output, and is refused with jpeg.
 """
 
 
@@ -49,9 +56,12 @@ def create_server(settings: Settings | None = None, *, sdk: AsyncOpenAI | None =
     client = sdk or AsyncOpenAI(api_key=settings.openai_api_key.get_secret_value())
 
     deps = ToolDeps(
-        images=ImagesClient(client, model=settings.model, timeout=settings.timeout),
+        images=ImagesClient(client, snapshot=settings.snapshot, timeout=settings.timeout),
         responses=ResponsesImageClient(
-            client, model=settings.refine_model, timeout=settings.refine_timeout
+            client,
+            model=settings.refine_model,
+            snapshot=settings.snapshot,
+            timeout=settings.refine_timeout,
         ),
         store=ImageStore(settings.output_dir),
     )
