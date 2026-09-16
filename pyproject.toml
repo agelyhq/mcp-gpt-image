@@ -31,9 +31,10 @@ dependencies = [
     # 3.4.1 and later floor Starlette at 1.0.1, which closes CVE-2026-48710.
     # The 4.0 line drops the 3.x compatibility shims, so it stays out until it is stable.
     "fastmcp>=3.4.7,<4",
-    # 3.0 moved the HTTP layer to HTTPX2. Nothing here passes a custom transport,
-    # so the switch is invisible, but an older SDK predates gpt-image-2 entirely.
-    "openai>=3.0,<4",
+    # 3.10 is the first release typing the xhigh and max quality levels of
+    # gpt-image-2.5 and the model key of the Responses image_generation tool.
+    # The HTTP layer has been HTTPX2 since 3.0; nothing here passes a transport.
+    "openai>=3.10,<4",
     "pydantic>=2.11",
     "pydantic-settings[dotenv]>=2.6",
 ]
