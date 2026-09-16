@@ -52,8 +52,9 @@ def translate_sdk_error(exc: Exception) -> ImageError:
         return ImageServiceError(f"OpenAI is unreachable or failing: {_message(exc)}")
 
     if isinstance(exc, APIStatusError):
-        # 404, 409, 422 and anything else with a status. A wrong GPT_IMAGE_MODEL
-        # lands here as a 404, and used to escape untranslated.
+        # 404, 409, 422 and anything else with a status. A GPT_IMAGE_SNAPSHOT that
+        # names no published snapshot lands here as a 404, and used to escape
+        # untranslated.
         return ImageRequestError(f"OpenAI returned {exc.status_code}: {_message(exc)}")
 
     return ImageServiceError(f"Unexpected failure from the OpenAI SDK: {exc}")
