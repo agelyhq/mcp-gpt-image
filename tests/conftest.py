@@ -26,6 +26,18 @@ if TYPE_CHECKING:
 
 REVISED_PROMPT = "A test image, as rewritten by the model"
 
+# The two gpt-image-2.5 variants as the API names them, and the one snapshot
+# date that exists so far. Tests spell the full dated id out rather than
+# building it, so the assertion cannot share a bug with resolve_model_id.
+FLARE = "gpt-image-2.5-flare"
+SUNBURST = "gpt-image-2.5-sunburst"
+SNAPSHOT = "2026-09-08"
+FLARE_SNAPSHOT = "gpt-image-2.5-flare-2026-09-08"
+SUNBURST_SNAPSHOT = "gpt-image-2.5-sunburst-2026-09-08"
+
+# Parameters gpt-image-2.5 still 400s on (measured 2026-09-16). None may be sent.
+FORBIDDEN_KWARGS = ("response_format", "style", "input_fidelity")
+
 
 def _make_fake_png(width: int = 4, height: int = 4) -> bytes:
     """Build a minimal but valid PNG."""
@@ -106,9 +118,9 @@ class FakeSdk:
         return base64.b64encode(self.image_bytes).decode()
 
     def _image_response(self, n: int) -> SimpleNamespace:
-        items = [
-            SimpleNamespace(b64_json=self.b64, revised_prompt=REVISED_PROMPT) for _ in range(n)
-        ]
+        # /v1/images answers revised_prompt as null on gpt-image-2.5 (measured
+        # 2026-09-16). Only the Responses path, below, fills it in.
+        items = [SimpleNamespace(b64_json=self.b64, revised_prompt=None) for _ in range(n)]
         return SimpleNamespace(data=items)
 
     def _check_armed_error(self) -> None:
@@ -147,12 +159,27 @@ def output_dir(tmp_path: Path) -> Path:
     return tmp_path / "generated-images"
 
 
-@pytest.fixture
-def settings(output_dir: Path) -> Settings:
+def make_settings(output_dir: Path, **overrides: Any) -> Settings:
+    """Build Settings in code, bypassing the environment and any .env file.
+
+    `overrides` are the environment aliases (gpt_image_snapshot, ...), so a test
+    reads like the configuration an operator would write.
+    """
     return Settings(
         openai_api_key="sk-test-key",
         gpt_image_output_dir=str(output_dir),
+        **overrides,
     )  # type: ignore[call-arg]
+
+
+def make_client(output_dir: Path, fake_sdk: FakeSdk, **overrides: Any) -> Client:
+    """A client on a fresh server built from non-default settings."""
+    return Client(create_server(make_settings(output_dir, **overrides), sdk=fake_sdk.client))
+
+
+@pytest.fixture
+def settings(output_dir: Path) -> Settings:
+    return make_settings(output_dir)
 
 
 @pytest.fixture
