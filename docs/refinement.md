@@ -17,6 +17,12 @@ otherwise. An image model cannot be the primary model of a Responses call, so a 
 sits in front and decides what to draw. Which one is a setting, see
 [Pinning the refinement model](#pinning-the-refinement-model).
 
+Two models are therefore involved in every turn, and they are chosen in two places. The chat
+model that steers is `GPT_IMAGE_REFINE_MODEL`, fixed for the process. The image variant that
+draws is the `model` parameter of the call, `gpt-image-2.5-flare` by default or
+`gpt-image-2.5-sunburst` when the turn needs precision, and it is handed to the image tool
+along with `quality`. See [Which variant draws](#which-variant-draws).
+
 That is where the memory comes from. The Responses API keeps the conversation on OpenAI's side
 and hands you an id for it. Passing that id on the next call continues the same thread: the
 model still has the image, the instructions that shaped it, and its own reasoning about both.
@@ -138,10 +144,35 @@ gone the other way, because you are sending an instruction rather than an image 
 
 **Use `edit_image` anyway** when you need a specific `size` or `output_format`, or a mask, or
 several variations from `n`. `refine_image` has none of those. It takes an instruction, an
-optional starting image and `quality`, and that is the entire surface.
+optional starting image, `model` and `quality`, and that is the entire surface.
 
-A common shape that works well: `generate_image` with `n=4` to get options cheaply, pick one,
-then `refine_image` from that file to polish it.
+A common shape that works well: `generate_image` with `n=4` to get options in one call, flare
+for the speed, pick one, then `refine_image` from that file to polish it.
+
+## Which variant draws
+
+`model` on `refine_image` names the gpt-image-2.5 variant inside the tool, and it is a per-turn
+choice: nothing stops turn one from drafting on `gpt-image-2.5-flare` and turn four, the careful
+one where the boat has to shrink without anything else moving, from asking for
+`gpt-image-2.5-sunburst`. The session does not care, because the session belongs to the chat
+model and the drawing is a tool call inside it. Both variants were accepted by the tool with
+`chat-latest` in front, measured 2026-09-16.
+
+Sunburst is the natural choice for the last turn or two of a refinement, where the instruction
+is "keep everything, change this one thing" and fidelity to the previous image is the whole
+job. Flare is the natural choice for the early turns, where composition is still moving and
+the extra seconds buy nothing. The two cost the same per token, so this is a question of how
+long you are willing to wait on each turn, not of budget.
+
+One thing to know before you rely on it: the image item the API returns echoes `quality`,
+`size`, `output_format` and `background`, and carries no model field. The server sends the
+variant you asked for and has no way to confirm from the response which one drew. If a turn
+looks like it ran on the wrong variant, there is nothing in the result to prove it either way,
+and the honest answer is to compare against a `generate_image` call, whose request is not
+mediated by a reasoning model.
+
+If `GPT_IMAGE_SNAPSHOT` is set, it applies here too: the variant is resolved to its dated id
+before it is handed to the tool, the same way the other two tools resolve theirs.
 
 ## What it costs
 
@@ -157,8 +188,10 @@ For a single picture, `generate_image` is cheaper and just as good. Decide per t
 per project, and do not route everything through refinement because it is the newest tool here.
 
 `quality` is worth setting when you are iterating hard. `quality="low"` on exploratory turns and
-one final turn at `high` costs a fraction of running everything at `high`, and the composition
-decisions you are making early do not need the pixels.
+one final turn at `high`, or at `xhigh` or `max` when the picture is large and the detail
+matters, costs a fraction of running everything at the top tier, and the composition decisions
+you are making early do not need the pixels. The same logic applies to `model`: flare while the
+composition moves, sunburst for the turn that has to land.
 
 ## Pinning the refinement model
 
@@ -230,5 +263,5 @@ what to change, in the imperative, and the tool call reliably draws.
 
 - [tools.md](tools.md), the exact parameters of all three tools
 - [troubleshooting.md](troubleshooting.md), organised by symptom
-- [configuration.md](configuration.md), including `GPT_IMAGE_REFINE_MODEL` and
-  `GPT_IMAGE_REFINE_TIMEOUT`
+- [configuration.md](configuration.md), including `GPT_IMAGE_REFINE_MODEL`,
+  `GPT_IMAGE_REFINE_TIMEOUT` and `GPT_IMAGE_SNAPSHOT`

@@ -98,8 +98,13 @@ the index within the call, which is what makes two simultaneous calls with the s
 impossible to collide. The path is absolute, and it is the only thing you ever have to pass
 around: no image bytes enter the conversation, so handing this picture to the next tool is free.
 
-The first call is a good moment to check the timeout. gpt-image-2 plans before it draws, and a
+The first call is a good moment to check the timeout. gpt-image-2.5 plans before it draws, and a
 detailed prompt at a large size can take well over a minute. The default budget is 300 seconds.
+
+It also ran on `gpt-image-2.5-flare`, the fastest variant and the default. Every tool takes a
+`model`, and the other value, `gpt-image-2.5-sunburst`, is the one to reach for when an edit has
+to respect its source closely or a scene is dense with small detail. Same price per token,
+longer wait; [tools.md](tools.md) has the comparison.
 
 ## Edit it
 
@@ -116,13 +121,17 @@ edit_image(
   image_paths=[
     "/home/you/images/20260814_142233_051182_a_wide_banner_of_a_lighthouse_in_a_1.png",
     "/home/you/brand/logo.png"
-  ]
+  ],
+  model="gpt-image-2.5-sunburst"
 )
 ```
 
 The result has the same shape as `generate_image`: a list of `{path, output_format,
 revised_prompt}`. Both inputs are processed at full fidelity, which is why the logo survives
-legibly. There is no fidelity setting to raise, because gpt-image-2 has only the one mode.
+legibly. There is no fidelity setting to raise, because gpt-image-2.5 has only the one mode.
+Sunburst is named here because a logo placement is exactly the kind of edit where the source
+must come through untouched; flare would have done it faster, and for a rough draft that is the
+right call.
 
 ## Refine it
 
@@ -178,9 +187,14 @@ names files after the bytes that actually arrived rather than after what was ask
 is the authoritative answer either way, and [troubleshooting.md](troubleshooting.md) explains
 why the opposite would be worse.
 
-**Do not ask for a transparent background.** gpt-image-2 has none. `background` accepts `auto`
-and `opaque` only, and the schema will reject anything else before OpenAI charges you for
-finding out.
+**Pair `transparent` with png or webp.** `background="transparent"` gives a real alpha channel,
+but JPEG cannot hold one and the API refuses the pair. This server refuses it first, with a
+message naming the two formats that work, so the mistake costs a local error and not a round
+trip.
+
+**Choose the variant per call, not per project.** Flare for anything you will look at and redo,
+sunburst for the edit that has to land. They cost the same, so there is no saving in forcing one
+everywhere.
 
 **Use `n` instead of looping.** One call with `n=5` returns five variations and five paths. Five
 calls with `n=1` cost the same in images and more in round trips.

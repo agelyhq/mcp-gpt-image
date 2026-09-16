@@ -6,8 +6,9 @@ Getting one picture out of a model is the easy part. The afternoon goes on the t
 come after it: the sky is too bright, the logo drifted, the text on the sign came out wrong.
 Most image connectors stop at the first picture and leave you to redo the loop by hand.
 
-Three tools, OpenAI's [gpt-image-2](https://platform.openai.com/docs/models/gpt-image-2), and
-file paths instead of base64.
+Three tools, OpenAI's
+[gpt-image-2.5](https://developers.openai.com/api/docs/guides/image-generation) in both of its
+variants, and file paths instead of base64.
 
 ## 🧱 The problem
 
@@ -101,14 +102,23 @@ Put the logo from ~/brand/logo.png in the bottom right corner of the banner.
 
 **🖼️ Draw from nothing.** `generate_image` takes a prompt of up to 32,000 characters and
 writes up to 10 variations in one call. Sizes go well past the three presets: any
-`WIDTHxHEIGHT` with both dimensions a multiple of 16 works, up to 3840x2160, which is how you
-get a banner that fits your layout instead of one you have to crop.
+`WIDTHxHEIGHT` with both edges a multiple of 16, the longest edge at most 3840 and the ratio
+between 1:3 and 3:1, which is how you get a banner that fits your layout instead of one you
+have to crop. Six quality tiers, `low` to `max`, and a real `transparent` background on png and
+webp output.
 
 **✂️ Edit and compose.** `edit_image` takes up to 16 local images and one prompt. One image in
 means a change to that image; several in means the prompt decides what each one contributes,
 which is how a product shot, a background and a logo become one picture. An optional PNG mask
 marks the region to repaint. Every input is processed at full fidelity, so faces, logos and
-lettering survive without a setting to find and switch on.
+lettering survive without a setting to find and switch on, and `moderation="low"` is available
+here as well as on generation.
+
+**⚡ Pick speed or precision per call.** Every tool takes a `model`: `gpt-image-2.5-flare`, the
+fastest variant and the default, or `gpt-image-2.5-sunburst`, the most capable one, built for
+edits that must respect their source and for scenes dense with detail. They bill the same per
+token, so the choice is about time and fidelity, never about money. See
+[Two variants, one price](#-two-variants-one-price).
 
 **🔁 Refine over several turns.** `refine_image` runs through the Responses API with a
 reasoning model steering the drawing, and returns a `session_id`. Pass that id back and the
@@ -134,11 +144,12 @@ that happens to contain an error string usually cannot.
 Four of them, and none is a bug in this server. They are worth knowing before they cost you a
 debugging session.
 
-**Transparent backgrounds are gone.** gpt-image-2 does not do them. The API refuses
-`background="transparent"` outright, so the parameter here accepts only `auto` and `opaque`
-and the schema rejects anything else before a request is billed. This is a real regression
-against the previous generation: if your pipeline cut out a subject on transparency, that
-pipeline needs a mask or an external background remover now.
+**Transparent needs a format that can carry it.** `background="transparent"` yields a genuine
+alpha channel, measured on 2026-09-16 as an RGBA PNG with most of its pixels fully clear. It is
+refused with `output_format="jpeg"`, because JPEG has no alpha, and the API answers that
+combination with a 400. This server checks it first, so the failure is a local validation
+error naming the fix, switch to png or webp, rather than a round trip. Nothing is billed either
+way, but only one of the two messages tells you what to change.
 
 **A webp request used to come back as a PNG.** The API did that for a while, and a file named
 `.webp` holding PNG bytes breaks whatever opens it next. Measured in August 2026, it no longer
@@ -160,24 +171,34 @@ that, or on an id that never existed, the tool fails with a message saying so. R
 cheap because you still have the file: call `refine_image` with `image_paths` pointing at the
 last saved image and no `session_id`, and a fresh session starts from that picture.
 
-## 🤖 One model, deliberately
+## 🤖 Two variants, one price
 
-This server supports gpt-image-2 and nothing else. There is no `model` parameter on any tool.
+gpt-image-2.5 ships as two models released together on 2026-09-08, and this server supports
+both of them and nothing else.
 
-That is not laziness, it is the state of the API. `dall-e-2` and `dall-e-3` were shut down on
-2026-05-12. On 2026-06-02 OpenAI announced that `gpt-image-1.5`, `gpt-image-1-mini` and
-`chatgpt-image-latest` retire on 2026-12-01, all of them migrating to gpt-image-2. A model
-selector here would offer one live option and a list of dates. gpt-image-2 also currently
-ranks first on the Artificial Analysis text-to-image leaderboard, so there is nothing to
-trade away.
+**`gpt-image-2.5-flare`** is the fastest, the one OpenAI suggests for everyday generation, and
+the default on every tool here. **`gpt-image-2.5-sunburst`** is the most capable: it follows an
+edit more faithfully, keeps several subjects consistent, and renders small text and dense
+detail better, at the cost of a longer wait per image. Measured on 2026-09-16 at low quality
+and 1024x1024, flare returned in 8 to 10 seconds and sunburst in 9 to 13.
 
-What you can pin is the snapshot. `GPT_IMAGE_MODEL=gpt-image-2-2026-04-21` freezes behaviour
-on the release of 2026-04-21, which is what you want when a silent model update would change
-output you have already shipped.
+What the two do not differ on is the bill. Both charge the same per token, on output, on text
+input and on image input, and the same picture costs the same number of output tokens on
+either. So the default is flare because it is quick, not because it is cheap, and switching to
+sunburst for an edit that must respect its source costs you seconds rather than money.
+
+That choice belongs to the call, which is why every tool takes `model`. A workflow can draft
+options on flare with `n=4` and hand the chosen one to sunburst for the careful edit, in the
+same session, without touching any configuration.
+
+What the environment pins is the snapshot. `GPT_IMAGE_SNAPSHOT=2026-09-08` turns whichever
+variant a call names into its dated id, `gpt-image-2.5-flare-2026-09-08` or
+`gpt-image-2.5-sunburst-2026-09-08`, which is what you want when a silent model update would
+change output you have already shipped. Unset, calls follow the moving aliases.
 
 The chat model that steers `refine_image` is a separate decision under a separate variable,
 `GPT_IMAGE_REFINE_MODEL`, because it is not an image model at all and cannot share a setting
-with one.
+with one. `refine_image` still takes `model` for the drawing itself.
 
 ## ⚙️ Configuration
 
@@ -189,9 +210,9 @@ complete. A `.env` in the working directory is read too.
 |---|---|---|---|
 | `OPENAI_API_KEY` | yes | none | Standard OpenAI key, reused under its usual name so an existing setup works untouched. |
 | `GPT_IMAGE_OUTPUT_DIR` | no | `./generated-images` | Where images are written. Created on first save. Relative paths resolve against the server's working directory, so an absolute path is safer. |
-| `GPT_IMAGE_MODEL` | no | `gpt-image-2` | The image model. Set it to `gpt-image-2-2026-04-21` to pin the snapshot. |
+| `GPT_IMAGE_SNAPSHOT` | no | unset | A date such as `2026-09-08`. Appended to whichever variant a call names, so `gpt-image-2.5-flare` becomes `gpt-image-2.5-flare-2026-09-08`. Unset, the moving aliases are used. |
 | `GPT_IMAGE_REFINE_MODEL` | no | `chat-latest` | The mainline chat model that steers `refine_image`. The default alias never goes stale; pin `gpt-5.6-sol`, `gpt-5.6-terra` or `gpt-5.6-luna` to hold behaviour still or to trade cost against quality. |
-| `GPT_IMAGE_TIMEOUT` | no | `300` | Seconds before `generate_image` or `edit_image` gives up. Complex prompts and 4K sizes sit near the top of that budget. |
+| `GPT_IMAGE_TIMEOUT` | no | `300` | Seconds before `generate_image` or `edit_image` gives up. Complex prompts and 3840-pixel edges sit near the top of that budget. |
 | `GPT_IMAGE_REFINE_TIMEOUT` | no | `300` | The same, for `refine_image`, which is slower because it plans before it draws. |
 
 Details, and how to choose the timeouts, in [docs/configuration.md](docs/configuration.md).

@@ -11,12 +11,16 @@ environment, so the table below is the complete list.
 |---|---|---|---|
 | `OPENAI_API_KEY` | yes | none | Your OpenAI key. It keeps its standard name rather than a prefixed one, so a machine already set up for OpenAI needs nothing new. |
 | `GPT_IMAGE_OUTPUT_DIR` | no | `./generated-images` | Directory where images are written. Created on the first save, parents included. |
-| `GPT_IMAGE_MODEL` | no | `gpt-image-2` | The image model id. Only gpt-image-2 ids belong here. |
+| `GPT_IMAGE_SNAPSHOT` | no | unset | A date, `YYYY-MM-DD`, appended to the variant each call names. `2026-09-08` turns `gpt-image-2.5-flare` into `gpt-image-2.5-flare-2026-09-08`. See [Variant per call, snapshot per process](#variant-per-call-snapshot-per-process). |
 | `GPT_IMAGE_REFINE_MODEL` | no | `chat-latest` | The mainline chat model that drives `refine_image`. A chat model id, never an image model id. See [The refinement model](#the-refinement-model). |
 | `GPT_IMAGE_TIMEOUT` | no | `300` | Seconds before an Images API call is abandoned. Covers `generate_image` and `edit_image`. |
 | `GPT_IMAGE_REFINE_TIMEOUT` | no | `300` | The same, for the Responses API call behind `refine_image`. |
 
-Names are matched case-insensitively, so `gpt_image_model` in a `.env` works as well as the
+There is no variable for the image model itself. The variant is a parameter of every tool call,
+because a workflow that drafts on one variant and edits on the other should not need two server
+processes to do it.
+
+Names are matched case-insensitively, so `gpt_image_snapshot` in a `.env` works as well as the
 uppercase form. An empty value is treated as unset and falls back to the default, which means a
 `.env` copied from the example and only half filled in still starts a working server. Unknown
 variables are ignored rather than rejected, so the server tolerates sharing an environment with
@@ -66,32 +70,44 @@ Files are named `{YYYYMMDD_HHMMSS_ffffff}_{prompt slug}_{index}.{ext}`, timestam
 the microsecond. That precision is not decoration: two tools called concurrently with the same
 prompt would otherwise write the same filename, and one image would silently replace the other.
 
-## Floating id or pinned snapshot
+## Variant per call, snapshot per process
 
-`GPT_IMAGE_MODEL` accepts two useful values.
+The image model id sent to OpenAI is assembled from two pieces that live in two places.
 
-**`gpt-image-2`**, the default, follows whatever OpenAI currently serves under that name.
+**The variant is chosen per call**, through the `model` parameter that `generate_image`,
+`edit_image` and `refine_image` all take. It is `gpt-image-2.5-flare` or
+`gpt-image-2.5-sunburst`, and it defaults to flare, the fastest of the two. The two variants
+bill the same per token, so the choice is about speed against precision and nothing else;
+[tools.md](tools.md) says when each one earns its place. There is no environment variable for
+it, deliberately: a server setting would force one variant on every call, and the whole point
+of having two is to draft on one and edit on the other.
+
+**The snapshot is pinned per process**, through `GPT_IMAGE_SNAPSHOT`. Unset, calls use the
+moving aliases, and whatever OpenAI currently serves under those names is what you get.
 Improvements arrive without any change on your side. So do behaviour changes.
 
-**`gpt-image-2-2026-04-21`** pins the snapshot released on that date. Output stays reproducible
-against a fixed model, which is what you want when images have already shipped, when you are
-comparing prompt variants and need the model held still, or when a regression has to be traced
-to your prompt rather than to a silent update.
+Set to a date, `2026-09-08` being the release snapshot of both variants, it is appended to
+whichever variant the call names: flare becomes `gpt-image-2.5-flare-2026-09-08`, sunburst
+becomes `gpt-image-2.5-sunburst-2026-09-08`. Output then stays reproducible against a fixed
+model, which is what you want when images have already shipped, when you are comparing prompt
+variants and need the model held still, or when a regression has to be traced to your prompt
+rather than to a silent update. One variable pins both variants at once, because a snapshot is a
+release date and both were released on the same day.
 
-Pin it for anything published, leave it floating for exploratory work. Note that pinned
-snapshots are eventually retired too, so a pin is a decision to revisit rather than a decision
-made once.
+Pin it for anything published, leave it unset for exploratory work. Pinned snapshots are
+eventually retired too, so a pin is a decision to revisit rather than a decision made once.
 
-Nothing else belongs in this variable. This server supports gpt-image-2 and nothing else: the
-older image models were shut down or scheduled for retirement through 2026, and the tools expose
-no `model` parameter for a caller to override per call. Setting an id from another family here
-gets you an error from OpenAI, not a fallback.
+Two ways to get it wrong, and what each one looks like. A value that is not a `YYYY-MM-DD` date
+is refused at startup: the settings validate the format, so the server exits with
+`1 validation error for Settings` naming `gpt_image_snapshot`, the value it received and the
+pattern it expected, before it accepts a single call. A well-formed date that names no
+published snapshot goes to OpenAI and comes back as
+`OpenAI rejected the request: OpenAI returned 404: ...`, on every call, until the variable is
+fixed and the server restarted.
 
-`refine_image` is the exception, and it ignores this variable entirely. It runs on the Responses
-API with the built-in image tool, and the model in front of that tool is a mainline chat model
-rather than an image one. An image model cannot be the primary model of a Responses call, so
-there is no version of this where the two share a setting. That model has its own variable,
-below.
+The snapshot applies to `refine_image` as well: the variant its `model` parameter names is
+resolved the same way before it is handed to the image tool inside the Responses call. The chat
+model in front of that tool is a different thing entirely, and has its own variable, below.
 
 ## The refinement model
 
@@ -121,19 +137,21 @@ when you would rather pay less per turn than have the best available reasoning i
 drawing. Leave it alone otherwise. A pin is a decision to revisit, because the pinned ids retire
 too. [refinement.md](refinement.md) covers when the trade is worth making.
 
-Setting an image model id here does not work. The two models sit on different endpoints and
-`GPT_IMAGE_MODEL` is the one that takes gpt-image-2 ids.
+Setting an image model id here does not work. The chat model is the primary of the Responses
+call and the image variant is a tool inside it; the variant comes from the `model` parameter of
+`refine_image`, and this variable never sees it.
 
 ## Timeouts
 
-Both default to 300 seconds, and both exist because gpt-image-2 is slow in a way that older
-image models were not: it plans before it draws, and a complex prompt can take up to two
-minutes. Sizes above 2560x1440 sit at the top of that range.
+Both default to 300 seconds, and both exist because gpt-image-2.5 plans before it draws: OpenAI's
+guide warns that a complex prompt can take up to two minutes. A 3840-pixel edge, or `quality`
+at `xhigh` or `max`, sits at the top of that range, and sunburst is slower than flare on the
+same request.
 
 **`GPT_IMAGE_TIMEOUT`** covers `generate_image` and `edit_image`. Raise it if you routinely ask
-for 4K sizes with long prompts. Lower it if you would rather fail fast than have an agent wait
-five minutes on a call that is not coming back, but do not go below about 120 seconds or you
-will be cancelling calls that would have succeeded.
+for the largest sizes at the highest quality tiers with long prompts. Lower it if you would
+rather fail fast than have an agent wait five minutes on a call that is not coming back, but do
+not go below about 120 seconds or you will be cancelling calls that would have succeeded.
 
 **`GPT_IMAGE_REFINE_TIMEOUT`** covers `refine_image` alone. A refinement turn is a reasoning
 model thinking, then an image model drawing, so it is slower than a plain generation of the same
@@ -154,7 +172,7 @@ rather than the budget.
       "env": {
         "OPENAI_API_KEY": "sk-...",
         "GPT_IMAGE_OUTPUT_DIR": "/home/you/images",
-        "GPT_IMAGE_MODEL": "gpt-image-2-2026-04-21",
+        "GPT_IMAGE_SNAPSHOT": "2026-09-08",
         "GPT_IMAGE_REFINE_MODEL": "gpt-5.6-sol",
         "GPT_IMAGE_TIMEOUT": "300",
         "GPT_IMAGE_REFINE_TIMEOUT": "420"

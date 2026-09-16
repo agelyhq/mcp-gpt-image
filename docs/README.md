@@ -11,27 +11,30 @@ it first. Everything else assumes you have seen one image come out.
 
 **[tools.md](tools.md)** is the reference for `generate_image`, `edit_image` and
 `refine_image`: every parameter with its type, its allowed values, its default and what it
-actually does, plus the exact shape of what comes back. Open it when you know what you want and
-need the signature.
+actually does, plus the exact shape of what comes back. It also holds the comparison between the
+two gpt-image-2.5 variants, flare and sunburst, and when each one is the right `model`. Open it
+when you know what you want and need the signature.
 
 **[refinement.md](refinement.md)** covers the part that has no equivalent in a plain image API:
 sessions, the multi-turn loop, what a turn costs, when `refine_image` beats `edit_image` and
 when it does not, and how to carry on after a session has expired.
 
 **[configuration.md](configuration.md)** lists every environment variable, explains how
-settings are loaded and in which order, and helps you choose between the floating model id and
-the pinned snapshot. It also says what the two timeouts are actually protecting you from.
+settings are loaded and in which order, and covers `GPT_IMAGE_SNAPSHOT`, the one variable that
+pins the model: the variant is chosen per call, the snapshot date per process. It also says what
+the two timeouts are actually protecting you from.
 
 **[troubleshooting.md](troubleshooting.md)** is organised by symptom rather than by cause,
-because the symptom is what you have when something breaks. A refused transparent background, a
-file with the wrong extension, an expired session, a 401, a rate limit, a size this server
-rejects before OpenAI sees it, a model that answers without drawing anything.
+because the symptom is what you have when something breaks. A transparent background asked for
+in JPEG, a snapshot that is not a date, a file with the wrong extension, an expired session, a
+401, a rate limit, a size this server rejects before OpenAI sees it, a model that answers without
+drawing anything.
 
 ## When something goes wrong
 
 Go to [troubleshooting.md](troubleshooting.md) first. Most failures here are one of a small
-number of known ones, and several of them are properties of gpt-image-2 rather than mistakes in
-your call, so the fix is to change the approach rather than to retry.
+number of known ones, and several of them are properties of gpt-image-2.5 rather than mistakes
+in your call, so the fix is to change the approach rather than to retry.
 
 ## What is not here
 

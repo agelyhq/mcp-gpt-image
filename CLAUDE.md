@@ -2,16 +2,20 @@
 
 ## Purpose
 
-MCP server exposing OpenAI's `gpt-image-2` as three tools: `generate_image`,
-`edit_image` and `refine_image`. The point of the server is chaining: Claude
-generates a picture, feeds the returned path back in, and keeps correcting it.
+MCP server exposing OpenAI's gpt-image-2.5, in its two variants `gpt-image-2.5-flare`
+and `gpt-image-2.5-sunburst`, as three tools: `generate_image`, `edit_image` and
+`refine_image`. The point of the server is chaining: Claude generates a picture,
+feeds the returned path back in, and keeps correcting it. Every tool takes a
+`model` so a workflow can draft on flare and edit on sunburst without a restart.
 
 ## Architecture
 
 Three layers, dependencies pointing inward only.
 
 - **Domain** (`domain/`): `types.py` holds every Literal alias and constant that
-  mirrors an API constraint; `constraints.py` the rules those constants enforce;
+  mirrors an API constraint, plus the shared `Field` descriptions the three tool
+  schemas read; `constraints.py` the rules those constants enforce; `model.py`
+  the one function that turns a variant alias into the id sent on the wire;
   `results.py` the data carried between layers; `image_store.py` the only module
   that writes files; `errors.py` the exception hierarchy. Imports neither `openai`
   nor `fastmcp`.
@@ -35,13 +39,14 @@ Three layers, dependencies pointing inward only.
 - **The schema is the validation.** `Literal` aliases and `Field(ge=, le=)`
   become enums and bounds in the MCP tool schema, so the client is refused before
   a call is billed. `domain/constraints.py` only holds what JSON Schema cannot
-  express: parsing a free-form size, and touching the filesystem.
+  express: parsing a free-form size, refusing transparent with jpeg, and touching
+  the filesystem.
 - **File paths as the interface.** Tools return paths, never bytes. An image never
   enters the conversation, so passing it between tools costs nothing.
 - **The extension follows the bytes.** `ImageStore.sniff_format` reads the magic
   bytes and names the file after what actually arrived. The API used to answer webp
   requests with PNG, and a `.webp` file holding PNG bytes breaks the next tool that
-  opens it. Measured on 2026-08-14: webp now comes back as real webp, so this is
+  opens it. Measured again on 2026-09-16: webp comes back as real webp, so this is
   insurance against a regression rather than a workaround for a live bug.
 - **Errors surface as `ToolError`.** The `as_tool_errors` decorator in
   `tools/_errors.py` catches `ImageError` and nothing else, so a defect in this
@@ -49,29 +54,75 @@ Three layers, dependencies pointing inward only.
   FastMCP passes the message through untouched, which is what lets a calling agent
   fix its own call. `translate_sdk_error` is total for the same reason: it always
   returns an error to raise, so no SDK exception can cross the adapter boundary.
-- **Async all the way.** `AsyncOpenAI`, awaited directly. There is no
-  `asyncio.to_thread` wrapper any more. One client is shared; each adapter narrows
-  it with `with_options(timeout=...)`, which keeps a single connection pool while
-  letting image calls and refinement calls have different budgets.
+- **Async all the way.** `AsyncOpenAI`, awaited directly. One client is shared;
+  each adapter narrows it with `with_options(timeout=...)`, which keeps a single
+  connection pool while letting image calls and refinement calls have different
+  budgets.
 
-## What gpt-image-2 refuses
+## The model, and where it is decided
 
-Learned the hard way, do not reintroduce:
+Two variants, chosen per call: `ImageModel` in `domain/types.py` is the Literal,
+`DEFAULT_MODEL` is `gpt-image-2.5-flare`. Flare is the default because it is the
+fastest and the one OpenAI suggests for everyday work, not because it is cheaper.
+The two bill identically per token (measured 2026-09-16: same 196 output tokens at
+low quality and 1024x1024; flare 8 to 10 s, sunburst 9 to 13 s). Never write that
+flare is cheaper.
 
-- `background="transparent"` returns an API error. The `Background` alias has two
-  values for that reason.
-- `input_fidelity` is rejected: the model always works at high fidelity.
-- `response_format` and `style` belong to DALL-E, which was shut down in May 2026.
-- `moderation` exists on generations but not on edits.
-- Inside the Responses `image_generation` tool object, only `quality` is confirmed
-  as a configuration key. Framing and format live on the other two tools.
+The snapshot is pinned per process: `GPT_IMAGE_SNAPSHOT`, a `YYYY-MM-DD` date such
+as `2026-09-08`, is appended to whichever alias a call names. `resolve_model_id` in
+`domain/model.py` is the only place that join happens, so tests assert the exact id
+the SDK received in one function. The format is checked once, by
+`Field(pattern=SNAPSHOT_PATTERN)` on `Settings.snapshot`: a malformed value is a
+pydantic `ValidationError` at startup, so the server never runs with a snapshot that
+would 404 every call, and `resolve_model_id` is a plain join with no second check.
+The pattern keeps a `$` anchor on purpose: pydantic's Rust engine reads it as the end
+of the text, so `2026-09-08\n` is refused, and neither engine compiles the other's
+end-of-text escape. A well-formed date that names no snapshot 404s upstream. There is
+no environment variable for the variant.
 
-`revised_prompt` is always `null` on `generate_image` and `edit_image`, and always
-populated on `refine_image`, which is a Responses API property rather than an
-oversight. Both were measured against the live API on 2026-08-14.
+Adapters receive `snapshot` at construction and the alias on each call
+(`ImagesClient.generate/edit(model=...)`, `ResponsesImageClient.start/continue_turn(image_model=...)`,
+named apart from the chat model). Tools never see a resolved id.
 
-The model id is the single point of change: `MODEL` in `domain/types.py`, or the
-`GPT_IMAGE_MODEL` variable to pin the `gpt-image-2-2026-04-21` snapshot.
+## What gpt-image-2.5 accepts and refuses
+
+All measured against the live API on 2026-09-16. Do not reintroduce a refused one.
+
+Refused, 400 before billing:
+
+- `input_fidelity` (`invalid_input_fidelity_model`): the model always works at high
+  fidelity.
+- `response_format` and `style` (`unknown_parameter`): DALL-E parameters, and
+  DALL-E was shut down in May 2026.
+- `background="transparent"` with `output_format="jpeg"`
+  (`invalid_transparent_background_output_format`). `validate_background` refuses
+  it locally so the caller gets the fix in one message.
+
+Accepted, and exposed:
+
+- `background="transparent"` returns a real RGBA PNG (colour type 6, 72% of pixels
+  fully transparent). `Background` has three values.
+- `moderation` on `/v1/images/edits`. The installed SDK's `images.edit()` has no
+  keyword for it yet, so it travels in `extra_body`, which the SDK merges into the
+  multipart form. Tests assert `kwargs["extra_body"] == {"moderation": ...}` on
+  edit and `kwargs["moderation"]` on generate. Move it to a plain kwarg when the SDK
+  types it.
+- `quality` in six values: `auto`, `low`, `medium`, `high`, `xhigh`, `max`. The last
+  two are why `openai>=3.10` is the floor; the ids were already typed `str`.
+- Free-form sizes: both edges divisible by 16, longest edge at most 3840, ratio
+  within 1:3 to 3:1. The first two rules were seen on the wire with code
+  `invalid_value`, in that order, and `validate_size` quotes the API's sentence
+  verbatim after the offending size, so tests match on the full sentence. The ratio
+  bound is enforced on the documented value only: the edge check preempted every
+  probe. `1280x720` was accepted and billed 106 output tokens against 196 for
+  1024x1024.
+- Inside the Responses `image_generation` tool object, `model` (both variants, with
+  `chat-latest` as primary) and `quality` are confirmed keys. The output item echoes
+  `quality`, `size`, `output_format`, `background` and `revised_prompt` but no model
+  field, so `refine_image` cannot confirm which variant drew.
+
+`revised_prompt` is `null` on `generate_image` and `edit_image`, and populated on
+`refine_image`, a property of the Responses API rather than an oversight.
 
 `refine_image` runs on a second, mainline chat model, because an image model cannot
 be the primary model of a Responses call. It defaults to `ORCHESTRATOR_MODEL`,
@@ -98,7 +149,8 @@ Every test drives the real MCP surface: `fastmcp.Client(server)` calling tools b
 name. The single seam is `create_server(settings, sdk=...)`, which injects a mock
 in place of `AsyncOpenAI`; there is no `patch()` on an import path. Tests assert on
 what was sent to the SDK as much as on what came back, because half the contract is
-about parameters this server must never send.
+about parameters this server must never send. Build `Settings(snapshot="2026-09-08")`
+to assert a dated id and `Settings()` to assert the bare alias.
 
 Building SDK exceptions in tests needs a duck-typed response object, not a real
 one: `openai` 3.x runs on HTTPX2 and constructing a genuine response is a trap.

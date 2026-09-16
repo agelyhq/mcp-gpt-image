@@ -3,36 +3,72 @@
 Organised by what you observed, because that is what you have when something breaks. Each entry
 says what the symptom means, what to check and in what order, and where to read further.
 
-Several of these are properties of gpt-image-2 rather than mistakes in your call. Those entries
-say so in their first lines, so you do not spend an hour looking for a bug that is a model
-limitation.
+Several of these are properties of gpt-image-2.5 rather than mistakes in your call. Those
+entries say so in their first lines, so you do not spend an hour looking for a bug that is a
+model limitation.
 
 Errors from this server arrive as MCP tool errors carrying a readable message. There is no
 success payload with an error hidden inside it, so if your client reports a result, an image
 really was written.
 
-## background="transparent" is refused
+## A transparent background needs an alpha channel
 
-**What you see.** Either a schema validation error from your MCP client, naming `background` and
-listing `auto` and `opaque` as the permitted values, or, if something bypassed the schema,
-`OpenAI rejected the request: ...` mentioning the background parameter.
+**What you see.**
 
-**A model limitation, not a bug.** gpt-image-2 does not support transparent backgrounds. This is
-a regression against the previous generation, where `background="transparent"` on a PNG or WEBP
-gave you a cut-out subject. The API refuses it now, so `transparent` is deliberately absent from
-the tool schema here: a client asking for it gets a local schema error instead of a billed round
-trip that was always going to fail.
+```
+A transparent background needs an alpha channel, which 'jpeg' lacks. Use output_format png
+or webp, or set background to opaque or auto.
+```
 
-**What to do instead.**
+**A local check.** `background="transparent"` works on gpt-image-2.5 and produces a real alpha
+channel, but JPEG has nowhere to put one, and the API refuses the pair with a 400 (code
+`invalid_transparent_background_output_format`, measured 2026-09-16, unbilled). This server
+catches the combination before the request leaves, because the API's message says what is
+wrong and this one says what to change.
 
-1. Generate opaque, then cut out afterwards with a background remover outside this server. This
-   is the only route that gives you a real alpha channel.
-2. If the background is uniform and you control the prompt, ask for a flat single colour
-   background you can key out later. Less reliable than a remover, but it needs no extra tooling.
-3. If only part of an image needs replacing, use `edit_image` with a mask rather than reaching
-   for transparency at all. That covers most of what people actually wanted transparency for.
+**What to check, in order.**
+
+1. `output_format`. Set it to `png` or `webp`, both of which carry alpha. `png` is the safer
+   default if the file goes on to other tools.
+2. Whether you wanted transparency at all. If the goal was a flat background, `opaque` and a
+   prompt naming the colour is what you meant.
 
 **Read more.** [tools.md](tools.md), the section on backgrounds.
+
+## GPT_IMAGE_SNAPSHOT is not a date
+
+**What you see.** The server refuses to start. The client reports the process as gone, and its
+stderr ends with:
+
+```
+pydantic_core._pydantic_core.ValidationError: 1 validation error for Settings
+gpt_image_snapshot
+  String should match pattern '^\d{4}-\d{2}-\d{2}$' [type=string_pattern_mismatch, input_value='latest', input_type=str]
+```
+
+Or, if the value is a well-formed date that OpenAI has never published as a snapshot, the server
+starts and every tool call fails with:
+
+```
+OpenAI rejected the request: OpenAI returned 404: ...
+```
+
+**What it means.** The variable is appended to the variant each call names, so
+`gpt-image-2.5-flare` plus `2026-09-08` is sent as `gpt-image-2.5-flare-2026-09-08`. Anything
+that is not `YYYY-MM-DD` is refused when the settings load, before a single tool is offered,
+because a bad value would fail every call and there is nothing to learn by letting it run. A date
+that names no snapshot passes the format check and is refused upstream instead.
+
+**What to check, in order.**
+
+1. The format. Four digits, two, two, separated by hyphens, nothing else, not even a trailing
+   newline. Do not put a model id in this variable; the variant comes from the tool's `model`
+   parameter.
+2. That the date is a snapshot OpenAI actually published for gpt-image-2.5. `2026-09-08` is the
+   release snapshot of both variants.
+3. That you restarted the server after changing it. Settings are read once per process.
+
+**Read more.** [configuration.md](configuration.md), variant per call, snapshot per process.
 
 ## The saved file has an extension I did not ask for
 
@@ -154,7 +190,8 @@ perfectly well for chat.
 2. That the key is current. A rotated or revoked key gives the same 401 as a typo.
 3. That the organisation can use image models. Try a `generate_image` call against a key you know
    has image access. If that works and yours does not, it is access, not configuration.
-4. That you are not looking at a project key scoped to models that exclude gpt-image-2.
+4. That you are not looking at a project key scoped to models that exclude the gpt-image-2.5
+   variants.
 
 **Read more.** [configuration.md](configuration.md), where settings come from.
 
@@ -186,28 +223,32 @@ one visible failure into a slow, invisible one. Wait, then call again.
 **What you see.** One of:
 
 ```
-Invalid size '1500x900': both dimensions must be multiples of 16.
-Invalid size '4096x2304': the maximum is 3840x2160.
-Invalid size '2048x512': the aspect ratio must stay between 1:3 and 3:1.
+Invalid size '1500x900'. Width and height must both be divisible by 16.
+Invalid size '4096x2304'. The longest edge must be less than or equal to 3840.
+Invalid size '3840x1024'. The aspect ratio must stay between 1:3 and 3:1.
 Invalid size '1536 x 864'. Use 'auto', a preset, or WIDTHxHEIGHT such as '1536x864'.
 ```
 
-**A local check, and that is the point.** These four rules are published by OpenAI, so the
-server enforces them before the request leaves. A malformed size costs you a validation error
-instead of a round trip you pay for and a refusal you then have to interpret.
+**A local check, and that is the point.** These four rules are published by OpenAI, and the
+first two were seen on the wire on 2026-09-16: the sentence after the quoted size is the API's
+own, word for word, so the server enforces them before the request leaves. A malformed size
+costs you a validation error instead of a round trip you pay for and a refusal you then have to
+interpret.
 
 **What to check, in order.**
 
-1. Round both dimensions to the nearest multiple of 16. `1500x900` becomes `1504x896`.
-2. Keep inside 3840 wide and 2160 high.
+1. Round both edges to the nearest multiple of 16. `1500x900` becomes `1504x896`.
+2. Keep the longest edge at or under 3840. Either orientation, so `2160x3840` is as legal as
+   `3840x2160`.
 3. Keep the ratio between 1:3 and 3:1. A very wide banner has to be built at a legal ratio and
    cropped afterwards.
 4. Write the value with no spaces and a lowercase `x`.
 
 Note that only the documented rules are enforced here. Anything else is left to the API so its
 own message reaches you rather than a guess made locally, which is why an exotic but legal size
-can still be refused upstream. Sizes above 2560x1440 are experimental: legal, slower, and less
-consistent.
+can still be refused upstream. The ratio rule in particular has only been checked against the
+documentation: every probe that day was stopped by the edge check first. Large edges are the
+slow end, so budget for them in `GPT_IMAGE_TIMEOUT`.
 
 **Read more.** [tools.md](tools.md), the sizes section.
 
@@ -242,16 +283,19 @@ OpenAI did not answer in time: <the API's message>.
 ```
 
 **What it means.** The call passed `GPT_IMAGE_TIMEOUT`, or `GPT_IMAGE_REFINE_TIMEOUT` for
-`refine_image`. Both default to 300 seconds. gpt-image-2 plans before drawing and a complex
+`refine_image`. Both default to 300 seconds. gpt-image-2.5 plans before drawing and a complex
 prompt at a large size can take a couple of minutes on its own.
 
 **What to check, in order.**
 
-1. The size. Anything above 2560x1440 is at the slow end by design. Try a preset and see whether
-   the same prompt returns.
-2. `n`. Ten images in one call take longer than one.
-3. The timeout itself. Raise it if 4K sizes with long prompts are your normal workload.
-4. Whether it happens twice on the same prompt. A repeated timeout is a prompt or size problem
+1. The size and the quality. A 3840-pixel edge at `xhigh` or `max` is the slow end by design.
+   Try a preset at `auto` and see whether the same prompt returns.
+2. The variant. Sunburst takes longer than flare on the same request, a few seconds at low
+   quality and 1024x1024 when measured on 2026-09-16. If you do not need its precision, switch
+   back to flare.
+3. `n`. Ten images in one call take longer than one.
+4. The timeout itself. Raise it if the largest sizes with long prompts are your normal workload.
+5. Whether it happens twice on the same prompt. A repeated timeout is a prompt or size problem
    rather than a budget problem, and raising the number further just wastes more time per
    attempt.
 
