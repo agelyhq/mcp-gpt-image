@@ -9,7 +9,14 @@ from pydantic import Field
 from gpt_image_mcp.domain.constraints import validate_input_images, validate_session_id
 from gpt_image_mcp.domain.errors import ImageValidationError
 from gpt_image_mcp.domain.results import RefinementResult
-from gpt_image_mcp.domain.types import MAX_PROMPT_CHARS, Quality
+from gpt_image_mcp.domain.types import (
+    DEFAULT_MODEL,
+    MAX_PROMPT_CHARS,
+    MODEL_DESCRIPTION,
+    QUALITY_DESCRIPTION,
+    ImageModel,
+    Quality,
+)
 from gpt_image_mcp.tools._errors import as_tool_errors
 
 if TYPE_CHECKING:
@@ -35,7 +42,8 @@ def register(mcp: FastMCP, deps: ToolDeps) -> None:
         instruction: Annotated[str, Field(max_length=MAX_PROMPT_CHARS)],
         session_id: Annotated[str | None, Field(description=_SESSION_HELP)] = None,
         image_paths: Annotated[list[str] | None, Field(description=_IMAGES_HELP)] = None,
-        quality: Quality = "auto",
+        model: Annotated[ImageModel, Field(description=MODEL_DESCRIPTION)] = DEFAULT_MODEL,
+        quality: Annotated[Quality, Field(description=QUALITY_DESCRIPTION)] = "auto",
     ) -> RefinementResult:
         """Refine an image over several turns, keeping the thread with the model.
 
@@ -56,7 +64,9 @@ def register(mcp: FastMCP, deps: ToolDeps) -> None:
             instruction: What to draw, or what to change since the last turn.
             session_id: See the field description.
             image_paths: See the field description.
-            quality: Higher quality costs more and takes longer.
+            model: See the field description. It applies to this turn's drawing and
+                can change between turns of the same session.
+            quality: See the field description.
         """
         if session_id is not None:
             _reject_images_on_a_running_session(image_paths)
@@ -64,12 +74,14 @@ def register(mcp: FastMCP, deps: ToolDeps) -> None:
             turn = await deps.responses.continue_turn(
                 instruction=instruction,
                 session_id=session_id,
+                image_model=model,
                 quality=quality,
             )
         else:
             turn = await deps.responses.start(
                 instruction=instruction,
                 image_paths=validate_input_images(image_paths or []),
+                image_model=model,
                 quality=quality,
             )
 
