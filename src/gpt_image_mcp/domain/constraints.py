@@ -9,29 +9,35 @@ a client is refused by its own MCP library before anything reaches this server.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from gpt_image_mcp.domain.errors import ImageValidationError
 from gpt_image_mcp.domain.types import (
+    ALPHA_FORMATS,
     EDIT_INPUT_SUFFIXES,
     MAX_ASPECT_RATIO,
+    MAX_EDGE,
     MAX_EDIT_IMAGE_BYTES,
     MAX_EDIT_IMAGES,
-    MAX_HEIGHT,
     MAX_MASK_BYTES,
-    MAX_WIDTH,
     PRESET_SIZES,
     SESSION_ID_PREFIX,
     SIZE_MULTIPLE,
 )
 
+if TYPE_CHECKING:
+    from gpt_image_mcp.domain.types import Background, OutputFormat
+
 _MIN_SESSION_ID_LEN = len(SESSION_ID_PREFIX) + 8
 
 
 def validate_size(size: str) -> None:
-    """Check a size against the rules gpt-image-2 publishes.
+    """Check a size against the rules gpt-image-2.5 enforces.
 
-    Only documented constraints are enforced. Anything else is left to the API so
-    its own message reaches the caller instead of a guess made here.
+    The checks run in the order the API applies them (measured 2026-09-16:
+    divisibility, then longest edge), and the sentence after the quoted size is
+    the API's own for those two, so the message matches what a caller would have
+    seen from OpenAI, minus the bill.
 
     Raises:
         ImageValidationError: the size is malformed or outside the published limits.
@@ -43,15 +49,31 @@ def validate_size(size: str) -> None:
 
     if width % SIZE_MULTIPLE or height % SIZE_MULTIPLE:
         raise ImageValidationError(
-            f"Invalid size '{size}': both dimensions must be multiples of {SIZE_MULTIPLE}."
+            f"Invalid size '{size}'. Width and height must both be divisible by {SIZE_MULTIPLE}."
         )
-    if width > MAX_WIDTH or height > MAX_HEIGHT:
+    if max(width, height) > MAX_EDGE:
         raise ImageValidationError(
-            f"Invalid size '{size}': the maximum is {MAX_WIDTH}x{MAX_HEIGHT}."
+            f"Invalid size '{size}'. The longest edge must be less than or equal to {MAX_EDGE}."
         )
     if max(width, height) / min(width, height) > MAX_ASPECT_RATIO:
         raise ImageValidationError(
-            f"Invalid size '{size}': the aspect ratio must stay between 1:3 and 3:1."
+            f"Invalid size '{size}'. The aspect ratio must stay between 1:3 and 3:1."
+        )
+
+
+def validate_background(background: Background, output_format: OutputFormat) -> None:
+    """Refuse a transparent background on a format that cannot carry alpha.
+
+    The API answers this with a 400, unbilled, so the check is about giving the
+    caller the fix in one round trip rather than about money.
+
+    Raises:
+        ImageValidationError: transparent was requested with jpeg output.
+    """
+    if background == "transparent" and output_format not in ALPHA_FORMATS:
+        raise ImageValidationError(
+            f"A transparent background needs an alpha channel, which '{output_format}' "
+            f"lacks. Use output_format png or webp, or set background to opaque or auto."
         )
 
 
