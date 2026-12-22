@@ -59,15 +59,8 @@ def _make_fake_jpeg() -> bytes:
     return b"\xff\xd8\xff\xe0" + b"\x00\x10JFIF\x00" + b"\x00" * 16 + b"\xff\xd9"
 
 
-def _make_fake_webp() -> bytes:
-    """Bytes that sniff as WEBP: RIFF, a size, then the WEBP tag."""
-    payload = b"VP8L" + b"\x00" * 16
-    return b"RIFF" + struct.pack("<I", len(payload) + 4) + b"WEBP" + payload
-
-
 FAKE_PNG_BYTES = _make_fake_png()
 FAKE_JPEG_BYTES = _make_fake_jpeg()
-FAKE_WEBP_BYTES = _make_fake_webp()
 
 
 def sdk_error(error_type: type, message: str, status_code: int) -> Exception:
