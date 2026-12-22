@@ -4,6 +4,8 @@
 # Credentials: none. PyPI is configured with a trusted publisher pointing at this
 # repository, this workflow file and the "pypi" environment below, and the upload
 # is authorised by the OIDC token minted by `id-token: write`.
+#
+# No lint and no test here: `make check` runs on the developer's PC before tagging.
 name: Release
 
 on:
@@ -35,12 +37,6 @@ jobs:
             echo "Release tag $GITHUB_REF_NAME does not match version $packaged in pyproject.toml"
             exit 1
           fi
-
-      - name: Lint
-        run: make lint
-
-      - name: Test
-        run: make test
 
       - name: Build
         run: uv build
