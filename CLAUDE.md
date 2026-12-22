@@ -136,7 +136,8 @@ works, and lists `gpt-5.3-chat-latest`, which 404s.
 
 ```bash
 make install   # uv sync --all-extras
-make check     # lint + test, what CI runs
+make hooks     # install the gitleaks pre-commit hook (core.hooksPath)
+make check     # lint + test, on the PC before merging and tagging
 make lint      # ruff check, ruff format --check, mypy
 make test      # pytest, fully mocked, never hits the network
 make run       # start the server on stdio
@@ -145,7 +146,7 @@ make build     # uv build
 
 ## Testing
 
-Every test drives the real MCP surface: `fastmcp.Client(server)` calling tools by
+No unit tests: every test drives the real MCP surface, `fastmcp.Client(server)` calling tools by
 name. The single seam is `create_server(settings, sdk=...)`, which injects a mock
 in place of `AsyncOpenAI`; there is no `patch()` on an import path. Tests assert on
 what was sent to the SDK as much as on what came back, because half the contract is
@@ -158,5 +159,6 @@ one: `openai` 3.x runs on HTTPX2 and constructing a genuine response is a trap.
 ## Publishing
 
 Version lives in `pyproject.toml` only. A published GitHub release triggers
-`release.yml`, which checks the tag against that version, runs the gates, builds,
+`release.yml`, which checks the tag against that version, builds,
 then uploads through PyPI trusted publishing. No token exists anywhere.
+Nothing on GitHub lints or tests: run `make check` on the PC before tagging.

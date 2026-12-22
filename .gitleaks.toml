@@ -1,0 +1,5 @@
+# gitleaks configuration: the default rules, no exception. An allowlist entry needs a one-line reason.
+# Run: gitleaks git --config .gitleaks.toml --redact . && gitleaks dir --config .gitleaks.toml --redact .
+
+[extend]
+useDefault = true
